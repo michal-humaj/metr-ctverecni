@@ -1,448 +1,324 @@
-// Function to extract price in CZK and convert to number
-function extractPrice() {
-  const priceElements = document.querySelectorAll('.css-1b1ajfd');
-  if (priceElements.length > 0) {
-    // Get text content of the price element
-    const priceText = priceElements[0].textContent.trim();
-    // Remove all non-digit characters and convert to number
-    const price = parseInt(priceText.replace(/\D/g, ''));
-    return price;
-  }
-  return null;
-}
+/**
+ * Metr Čtvereční - Chrome Extension for sreality.cz
+ * Displays price per square meter for properties
+ */
 
-// Function to extract area in square meters
-function extractArea() {
-  // Try to find area in multiple potential locations
-  
-  // First, look for "Užitná plocha" which is the most common area indicator
-  const areaElements = document.querySelectorAll('.MuiBox-root.css-e2su9m, .MuiBox-root div');
-  
-  for (const element of areaElements) {
-    const text = element.textContent.trim();
-    if (text.includes('Užitná plocha')) {
-      const match = text.match(/(\d+[\s\d]*)\s*m²/);
-      if (match) {
-        return parseInt(match[1].replace(/\s/g, ''));
+(function() {
+  'use strict';
+
+  const CONFIG = {
+    DEBOUNCE_DELAY: 300,
+    RETRY_DELAYS: [300, 600, 1000, 2000, 4000],
+    INDICATOR_CLASS: 'metr-ctverecni-indicator'
+  };
+
+  let currentUrl = window.location.href;
+  let processedItems = new Set();
+  let detailPageProcessed = false;
+
+  // ============================================
+  // UTILITY FUNCTIONS
+  // ============================================
+
+  function formatPrice(number) {
+    return number.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  }
+
+  function extractNumber(text) {
+    if (!text) return null;
+    // Remove zero-width characters and other invisible Unicode
+    const cleaned = text.replace(/[\u200B-\u200D\uFEFF\u00A0]/g, '').replace(/[^\d]/g, '');
+    const num = parseInt(cleaned, 10);
+    return isNaN(num) ? null : num;
+  }
+
+  function cleanText(text) {
+    if (!text) return '';
+    // Remove zero-width characters and normalize spaces
+    return text.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\u00A0/g, ' ').trim();
+  }
+
+  function extractArea(text) {
+    if (!text) return null;
+    const match = text.match(/(\d+)\s*m[²2]/i);
+    return match ? parseInt(match[1], 10) : null;
+  }
+
+  function debounce(func, wait) {
+    let timeout;
+    return function(...args) {
+      clearTimeout(timeout);
+      timeout = setTimeout(() => func.apply(this, args), wait);
+    };
+  }
+
+  // ============================================
+  // PAGE TYPE DETECTION
+  // ============================================
+
+  function isDetailPage() {
+    return window.location.pathname.includes('/detail/');
+  }
+
+  function isSearchPage() {
+    const path = window.location.pathname;
+    return path.includes('/hledani/') || path.includes('/ulozene-hledani/');
+  }
+
+  // ============================================
+  // DETAIL PAGE LOGIC
+  // ============================================
+
+  function processDetailPage() {
+    // Skip if already processed this detail page
+    if (detailPageProcessed && document.querySelector(`.${CONFIG.INDICATOR_CLASS}`)) {
+      return;
+    }
+
+    // Get price from paragraph after h1
+    const h1 = document.querySelector('h1');
+    if (!h1) return;
+    
+    // Find the price element - it's a paragraph sibling of h1
+    const container = h1.parentElement;
+    if (!container) return;
+    
+    const paragraphs = container.querySelectorAll('p');
+    let priceElement = null;
+    let priceText = null;
+    
+    // Find the paragraph with the price (contains Kč)
+    for (const p of paragraphs) {
+      const text = cleanText(p.textContent);
+      if (text.includes('Kč') && text.length < 50) {
+        priceElement = p;
+        priceText = text;
+        break;
       }
     }
-  }
-  
-  // If not found, try to look for other area indications in the listing
-  for (const element of areaElements) {
-    const text = element.textContent.trim();
-    if (text.includes('m²') && !text.includes('pozemku') && !text.includes('Zastavěná')) {
-      const match = text.match(/(\d+[\s\d]*)\s*m²/);
-      if (match) {
-        return parseInt(match[1].replace(/\s/g, ''));
+    
+    if (!priceElement || !priceText) return;
+    
+    const price = extractNumber(priceText);
+    if (!price || price < 10000) return;
+
+    // Get area - MUST use "Užitná plocha" for houses (not pozemek or zastavěná)
+    let area = null;
+    
+    // Look for "Užitná plocha" specifically in the page
+    const allElements = document.querySelectorAll('*');
+    for (const el of allElements) {
+      if (el.children.length === 0) {
+        const text = cleanText(el.textContent);
+        if (text.startsWith('Užitná plocha') && text.includes('m')) {
+          area = extractArea(text);
+          if (area) break;
+        }
       }
     }
+
+    // Fallback: extract from h1 title (first number before m²)
+    // But only if it's NOT a house with "pozemek" in the title
+    if (!area) {
+      const h1Text = cleanText(h1.textContent);
+      if (!h1Text.includes('pozemek')) {
+        area = extractArea(h1Text);
+      }
+    }
+
+    if (!area) return;
+
+    // Remove any existing indicator before adding new one
+    document.querySelectorAll(`.${CONFIG.INDICATOR_CLASS}`).forEach(el => el.remove());
+
+    // Calculate and display
+    const pricePerSqm = Math.round(price / area);
+    
+    const indicator = document.createElement('div');
+    indicator.className = CONFIG.INDICATOR_CLASS;
+    indicator.textContent = `${formatPrice(pricePerSqm)} Kč/m²`;
+    
+    Object.assign(indicator.style, {
+      backgroundColor: '#e8f4e8',
+      color: '#2d5a2d',
+      padding: '8px 16px',
+      borderRadius: '6px',
+      fontSize: '16px',
+      fontWeight: '600',
+      display: 'inline-block',
+      marginTop: '8px',
+      border: '1px solid #b8d4b8'
+    });
+
+    // Insert after price element
+    priceElement.parentNode.insertBefore(indicator, priceElement.nextSibling);
+    detailPageProcessed = true;
   }
-  
-  // As a fallback, try to extract from the headline which often contains the area
-  const headlineElement = document.querySelector('.css-h2bhwn');
-  if (headlineElement) {
-    const headlineText = headlineElement.textContent;
-    const match = headlineText.match(/(\d+[\s\d]*)\s*m²/);
-    if (match) {
-      return parseInt(match[1].replace(/\s/g, ''));
+
+  // ============================================
+  // SEARCH PAGE LOGIC
+  // ============================================
+
+  function processSearchPage() {
+    const propertyLinks = document.querySelectorAll('a[href*="/detail/"]');
+    
+    propertyLinks.forEach(link => {
+      const listItem = link.closest('li');
+      if (!listItem) return;
+
+      const itemId = link.getAttribute('href');
+      if (processedItems.has(itemId)) return;
+      if (listItem.querySelector(`.${CONFIG.INDICATOR_CLASS}`)) {
+        processedItems.add(itemId);
+        return;
+      }
+
+      const paragraphs = link.querySelectorAll('p');
+      if (paragraphs.length < 2) return;
+
+      const titleParagraph = paragraphs[0];
+      const priceParagraph = paragraphs[paragraphs.length - 1];
+
+      const titleText = cleanText(titleParagraph.textContent);
+      const priceText = cleanText(priceParagraph.textContent);
+      
+      if (!priceText.includes('Kč')) return;
+
+      let area = null;
+      if (titleText.includes('pozemek')) {
+        const beforePozemek = titleText.split('pozemek')[0];
+        area = extractArea(beforePozemek);
+      } else {
+        area = extractArea(titleText);
+      }
+      
+      const price = extractNumber(priceText);
+      
+      if (!price || !area) return;
+
+      const pricePerSqm = Math.round(price / area);
+
+      const indicator = document.createElement('p');
+      indicator.className = CONFIG.INDICATOR_CLASS;
+      indicator.textContent = `${formatPrice(pricePerSqm)} Kč/m²`;
+      
+      Object.assign(indicator.style, {
+        color: '#2d7d2d',
+        fontSize: '13px',
+        fontWeight: '600',
+        margin: '4px 0 0 0'
+      });
+
+      priceParagraph.parentNode.appendChild(indicator);
+      processedItems.add(itemId);
+    });
+  }
+
+  // ============================================
+  // MAIN PROCESSING
+  // ============================================
+
+  function processPage() {
+    if (isDetailPage()) {
+      processDetailPage();
+    } else if (isSearchPage()) {
+      processSearchPage();
     }
   }
-  
-  return null;
-}
 
-// Function to extract data from a search result item
-function extractDataFromSearchItem(item) {
-  try {
-    // Extract price from the search item - looking for the price display (e.g., "12 300 000 Kč")
-    const priceElement = item.querySelector('p.css-ca9wwd');
-    if (!priceElement) {
-      return null;
-    }
-    
-    const priceText = priceElement.textContent.trim();
-    const price = parseInt(priceText.replace(/\D/g, ''));
-    
-    // Extract area from the property title (e.g., "Prodej bytu 3+kk 78 m²")
-    const titleElement = item.querySelector('p.css-d7upve:first-child');
-    if (!titleElement) {
-      return null;
-    }
-    
-    const titleText = titleElement.textContent.trim();
-    // Look specifically for the area pattern in the format seen in the screenshot
-    const areaMatch = titleText.match(/(\d+)\s*m²/);
-    
-    if (areaMatch) {
-      const area = parseInt(areaMatch[1]);
-      return { price, area };
-    }
-    
-    return null;
-  } catch (error) {
-    return null;
+  const debouncedProcess = debounce(processPage, CONFIG.DEBOUNCE_DELAY);
+
+  // ============================================
+  // URL CHANGE DETECTION (SPA Navigation)
+  // ============================================
+
+  function resetState() {
+    // Remove all existing indicators
+    document.querySelectorAll(`.${CONFIG.INDICATOR_CLASS}`).forEach(el => el.remove());
+    // Reset detail page flag
+    detailPageProcessed = false;
+    // Don't clear processedItems for search - only for detail page transitions
   }
-}
 
-// Function to create a price per sq meter element for search results
-function createPricePerSqMeterElement(pricePerSqMeter) {
-  const element = document.createElement('p');
-  element.className = 'metr-ctverecni-search-indicator';
-  
-  // Format the price with spaces as thousand separators (Czech format)
-  const formattedPrice = pricePerSqMeter.toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
-  
-  // Set the text content
-  element.textContent = `${formattedPrice} Kč/m²`;
-  
-  // Style the element to match the site's style - based on actual screenshot
-  element.style.color = '#5e88bd';
-  element.style.margin = '4px 0 0 0';
-  element.style.padding = '0';
-  element.style.fontSize = '14px';
-  element.style.fontWeight = '600';
-  element.style.display = 'block';
-  element.style.width = '100%';
-  
-  return element;
-}
-
-// Flag to prevent multiple executions in quick succession
-let isProcessing = false;
-// Flag to indicate if we've already displayed the price on detail page
-let isDisplayed = false;
-// Store the current URL to detect changes
-let currentUrl = window.location.href;
-// Track processed search items to avoid duplicates
-const processedSearchItems = new Set();
-
-// Function to reset state when URL changes to a new detail page
-function resetState() {
-  isDisplayed = false;
-  const existingElement = document.getElementById('metr-ctverecni-indicator');
-  if (existingElement) {
-    existingElement.remove();
+  function handleUrlChange() {
+    if (window.location.href !== currentUrl) {
+      const oldUrl = currentUrl;
+      currentUrl = window.location.href;
+      
+      // Reset state on navigation
+      resetState();
+      
+      // If navigating to a different search page, clear processed items
+      if (isSearchPage() && (!oldUrl.includes('/hledani/') || oldUrl !== currentUrl)) {
+        processedItems.clear();
+      }
+      
+      // Process with retries for dynamic content
+      CONFIG.RETRY_DELAYS.forEach(delay => {
+        setTimeout(processPage, delay);
+      });
+    }
   }
-}
 
-// Function to check if we're on a detail page
-function isDetailPage() {
-  return window.location.href.includes('/detail/');
-}
+  // ============================================
+  // INITIALIZATION
+  // ============================================
 
-// Function to check if we're on a search results page
-function isSearchPage() {
-  return window.location.href.includes('/hledani/');
-}
+  function init() {
+    // Initial processing with retries
+    processPage();
+    CONFIG.RETRY_DELAYS.forEach(delay => {
+      setTimeout(processPage, delay);
+    });
 
-// Function to calculate and display price per square meter
-function calculateAndDisplayPricePerSqMeter() {
-  // Only process on detail pages
-  if (!isDetailPage()) return;
-  
-  // Prevent multiple executions in quick succession
-  if (isProcessing || isDisplayed) return;
-  
-  isProcessing = true;
-  
-  const price = extractPrice();
-  const area = extractArea();
-  
-  if (price && area) {
-    const pricePerSqMeter = Math.round(price / area);
-    
-    // Format the price with spaces as thousand separators (Czech format)
-    const formattedPrice = pricePerSqMeter.toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
-    
-    // Create or update the price per sq meter element
-    let pricePerSqMeterElement = document.getElementById('metr-ctverecni-indicator');
-    
-    if (!pricePerSqMeterElement) {
-      // Create the element if it doesn't exist
-      pricePerSqMeterElement = document.createElement('div');
-      pricePerSqMeterElement.id = 'metr-ctverecni-indicator';
+    // URL change detection (polling for SPA)
+    setInterval(handleUrlChange, 300);
+
+    // DOM mutation observer for dynamic content
+    const observer = new MutationObserver((mutations) => {
+      let shouldProcess = false;
       
-      // Style the element to make it stand out
-      pricePerSqMeterElement.style.position = 'relative';
-      pricePerSqMeterElement.style.backgroundColor = '#f3f5f8';
-      pricePerSqMeterElement.style.color = '#1c1c1c';
-      pricePerSqMeterElement.style.padding = '10px 15px';
-      pricePerSqMeterElement.style.margin = '10px 0';
-      pricePerSqMeterElement.style.borderRadius = '4px';
-      pricePerSqMeterElement.style.fontSize = '18px';
-      pricePerSqMeterElement.style.fontWeight = 'bold';
-      pricePerSqMeterElement.style.display = 'flex';
-      pricePerSqMeterElement.style.alignItems = 'center';
-      pricePerSqMeterElement.style.boxShadow = '0 1px 3px rgba(0,0,0,0.12)';
-      
-      // Try multiple selectors to find the right place to insert
-      const selectors = [
-        '.MuiStack-root.css-1mqnyxk', // Primary selector
-        '.MuiStack-root.css-13wni79', // Fallback selector
-        '.css-1b1ajfd', // Price element
-        'h1.css-h2bhwn', // Property title element
-        'dt:contains("Celková cena:")' // Price label
-      ];
-      
-      let inserted = false;
-      
-      for (const selector of selectors) {
-        const container = document.querySelector(selector);
-        if (container) {
-          if (selector === '.css-1b1ajfd') {
-            // If it's the price element, insert after it
-            container.parentNode.insertBefore(pricePerSqMeterElement, container.nextSibling);
-          } else {
-            // Otherwise append to the container
-            container.appendChild(pricePerSqMeterElement);
+      for (const mutation of mutations) {
+        if (mutation.type === 'childList' && mutation.addedNodes.length > 0) {
+          for (const node of mutation.addedNodes) {
+            if (node.nodeType === Node.ELEMENT_NODE) {
+              // Check for relevant content
+              if (node.querySelector?.('a[href*="/detail/"]') ||
+                  node.querySelector?.('h1') ||
+                  node.textContent?.includes('Kč') ||
+                  node.textContent?.includes('m²')) {
+                shouldProcess = true;
+                break;
+              }
+            }
           }
-          inserted = true;
-          break;
         }
+        if (shouldProcess) break;
       }
-      
-      if (!inserted) {
-        // Last resort: find any element with price information
-        const priceInfo = document.querySelector('*:contains("Kč")');
-        if (priceInfo) {
-          priceInfo.parentNode.appendChild(pricePerSqMeterElement);
-        }
-      }
-    }
-    
-    // Update the text content
-    pricePerSqMeterElement.textContent = `${formattedPrice} Kč/m²`;
-    
-    // Mark as displayed to prevent further processing
-    isDisplayed = true;
-  }
-  
-  isProcessing = false;
-}
 
-// Function to process search results page
-function processSearchResults() {
-  if (!isSearchPage()) return;
-  
-  // Directly target the property cards visible in the screenshot
-  const searchItems = Array.from(document.querySelectorAll('a[href^="/detail/"]')).map(
-    a => a.closest('li')
-  ).filter(Boolean);
-  
-  if (searchItems.length === 0) {
-    // Try a more generic approach if specific targeting fails
-    const allListItems = document.querySelectorAll('li');
-    
-    allListItems.forEach(item => {
-      // Check if this list item contains property information
-      const hasPrice = item.querySelector('.css-ca9wwd');
-      const hasTitle = item.querySelector('.css-d7upve');
-      if (hasPrice && hasTitle) {
-        processSearchItem(item);
+      if (shouldProcess) {
+        debouncedProcess();
       }
     });
-    return;
-  }
-  
-  // Process each search item found
-  searchItems.forEach(item => processSearchItem(item));
-}
 
-// Separate function to process a single search item
-function processSearchItem(item) {
-  // Skip if no item
-  if (!item) return;
-  
-  // Use the href of the link as a unique identifier
-  const link = item.querySelector('a[href^="/detail/"]');
-  const itemId = link ? link.getAttribute('href') : item.id || `generated-${Math.random().toString(36).substr(2, 9)}`;
-  
-  // Skip already processed items
-  if (processedSearchItems.has(itemId)) return;
-  
-  // Get the container where we'll insert our price per sq meter
-  // Based on the screenshot, we want to insert after the price element
-  const priceElement = item.querySelector('.css-ca9wwd');
-  if (!priceElement) {
-    return;
-  }
-  
-  // Check if we already added a price indicator to this item
-  if (item.querySelector('.metr-ctverecni-search-indicator')) return;
-  
-  // Extract data from the search item
-  const data = extractDataFromSearchItem(item);
-  
-  if (data && data.price && data.area) {
-    const pricePerSqMeter = Math.round(data.price / data.area);
-    
-    // Create price per sq meter element
-    const pricePerSqMeterElement = createPricePerSqMeterElement(pricePerSqMeter);
-    
-    // Add it after the price element
-    const container = priceElement.parentNode;
-    container.appendChild(pricePerSqMeterElement);
-    
-    // Mark this item as processed
-    processedSearchItems.add(itemId);
-  }
-}
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true
+    });
 
-// Function to handle DOM changes, with debounce
-let domChangeTimeout = null;
-function handleDomChange() {
-  // Clear any existing timeout
-  if (domChangeTimeout) {
-    clearTimeout(domChangeTimeout);
-  }
-  
-  // Set a new timeout for debouncing
-  domChangeTimeout = setTimeout(() => {
-    // Process detail page
-    if (!isDisplayed && isDetailPage()) {
-      calculateAndDisplayPricePerSqMeter();
-    }
-    
-    // Process search results page
-    if (isSearchPage()) {
-      processSearchResults();
-    }
-  }, 500);
-}
-
-// Function to monitor URL changes
-function checkUrlChange() {
-  if (window.location.href !== currentUrl) {
-    const oldUrl = currentUrl;
-    currentUrl = window.location.href;
-    
-    // If both old and new URLs are detail pages but different, or we're entering a detail page
-    if ((oldUrl.includes('/detail/') && currentUrl.includes('/detail/') && oldUrl !== currentUrl) || 
-        (!oldUrl.includes('/detail/') && currentUrl.includes('/detail/'))) {
+    // Handle browser back/forward
+    window.addEventListener('popstate', () => {
       resetState();
-      // After URL change, wait for content to load before trying to calculate
-      setTimeout(handleDomChange, 1000);
-    }
-    
-    // If we've navigated to a search page from a different type of page
-    if (!oldUrl.includes('/hledani/') && currentUrl.includes('/hledani/')) {
-      // Clear processed items when navigating to a new search page
-      processedSearchItems.clear();
-      setTimeout(handleDomChange, 1000);
-    }
-    
-    // If we've navigated between different search pages (like changing filters)
-    if (oldUrl.includes('/hledani/') && currentUrl.includes('/hledani/') && oldUrl !== currentUrl) {
-      // Clear processed items when navigating to a different search page
-      processedSearchItems.clear();
-      setTimeout(handleDomChange, 1000);
-    }
+      CONFIG.RETRY_DELAYS.forEach(delay => {
+        setTimeout(processPage, delay);
+      });
+    });
   }
-}
 
-// Set up initial page processing and event listeners
-function initialize() {
-  // Process the current page based on its type
-  if (isDetailPage()) {
-    handleDomChange();
-  } else if (isSearchPage()) {
-    processSearchResults();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
   }
-  
-  // Set up URL change detection - necessary for SPA navigation
-  setInterval(checkUrlChange, 500);
-  
-  // Listen for page navigation events (for SPA navigation)
-  window.addEventListener('popstate', function() {
-    setTimeout(() => {
-      if (isDetailPage()) {
-        resetState();
-        handleDomChange();
-      } else if (isSearchPage()) {
-        processedSearchItems.clear();
-        processSearchResults();
-      }
-    }, 500);
-  });
-  
-  // Set up the mutation observer to detect DOM changes
-  setupMutationObserver();
-  
-  // Schedule additional checks for search pages
-  if (isSearchPage()) {
-    // Run multiple times to catch any lazy-loaded content
-    setTimeout(processSearchResults, 1000);
-    setTimeout(processSearchResults, 2000);
-    setTimeout(processSearchResults, 5000);
-  }
-}
 
-// Set up a mutation observer to monitor DOM changes
-function setupMutationObserver() {
-  const observerTarget = document.querySelector('body');
-  if (!observerTarget) return;
-  
-  const observer = new MutationObserver((mutations) => {
-    let shouldProcessDetailPage = false;
-    let shouldProcessSearchPage = false;
-    
-    // Check if any mutations might affect our target elements
-    for (const mutation of mutations) {
-      if (mutation.type === 'childList' && mutation.addedNodes.length > 0) {
-        for (const node of mutation.addedNodes) {
-          if (node.nodeType !== Node.ELEMENT_NODE) continue;
-          
-          // For search pages, look for added list items or price elements
-          if (isSearchPage() && 
-              (node.tagName === 'LI' || 
-               node.querySelector('.css-ca9wwd') || 
-               node.querySelector('a[href^="/detail/"]'))) {
-            shouldProcessSearchPage = true;
-          }
-          
-          // For detail pages, look for price or area information
-          if (isDetailPage() && !isDisplayed &&
-              (node.querySelector('.css-1b1ajfd') || 
-               node.textContent.includes('Kč') ||
-               node.textContent.includes('m²'))) {
-            shouldProcessDetailPage = true;
-          }
-        }
-      }
-    }
-    
-    // Process the page if needed
-    if (shouldProcessDetailPage) {
-      handleDomChange();
-    }
-    
-    if (shouldProcessSearchPage) {
-      processSearchResults();
-    }
-  });
-  
-  // Start observing
-  observer.observe(observerTarget, { 
-    childList: true,
-    subtree: true,
-    attributes: false,
-    characterData: false
-  });
-}
-
-// Execute initialization when DOM is ready
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", initialize);
-} else {
-  initialize();
-}
-
-// Also run on window load as a fallback
-window.addEventListener('load', () => {
-  if (isDetailPage()) {
-    handleDomChange();
-  } else if (isSearchPage()) {
-    processSearchResults();
-  }
-}); 
+})();

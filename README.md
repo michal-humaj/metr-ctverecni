@@ -1,39 +1,32 @@
 # Metr Čtvereční
 
-Chrome rozšíření, které zobrazuje cenu za metr čtvereční na českém realitním portálu Sreality.cz.
+Chrome extension that displays price per square meter on sreality.cz property listings.
 
-## Funkce
+## Features
 
-- Automaticky detekuje cenu nemovitosti a její plochu v metrech čtverečních
-- Vypočítá a zobrazí cenu za metr čtvereční přímo na stránce s detailem nemovitosti
-- Zobrazuje cenu za metr čtvereční také ve výsledcích vyhledávání
-- Funguje na všech typech nemovitostí (byty, domy, pozemky)
+- Shows price per m² on property detail pages
+- Shows price per m² on search results pages
+- Works for both apartments and houses
+- For houses, uses "Užitná plocha" (usable area), not land area ("pozemek")
+- Handles SPA navigation (works when clicking between pages)
 
-## Instalace
+## Installation
 
-1. Stáhněte si tento repozitář jako ZIP soubor a rozbalte ho nebo naklonujte pomocí gitu
-2. Otevřete Chrome a přejděte na stránku `chrome://extensions/`
-3. Zapněte "Režim pro vývojáře" (Developer mode) v pravém horním rohu
-4. Klikněte na tlačítko "Načíst nerozbalené" (Load unpacked)
-5. Vyberte složku, do které jste rozbalili/naklonovali tento repozitář
+1. Download or clone this repository
+2. Open Chrome and go to `chrome://extensions/`
+3. Enable "Developer mode" (top right)
+4. Click "Load unpacked" and select this folder
 
-## Použití
+## Supported Pages
 
-1. Přejděte na libovolnou stránku s detailem nemovitosti na Sreality.cz (např. https://www.sreality.cz/detail/prodej/byt/...)
-   - Cena za metr čtvereční se zobrazí v blízkosti celkové ceny nemovitosti
-2. Nebo procházejte výsledky vyhledávání na https://www.sreality.cz/hledani/...
-   - Cena za metr čtvereční se zobrazí pod cenou každé nemovitosti v seznamu
+- `sreality.cz/detail/*` - Property detail pages
+- `sreality.cz/hledani/*` - Search results pages
 
-## Podporované stránky
+## How it works
 
-- Všechny detaily nemovitostí na doméně sreality.cz
-- Stránky s výsledky vyhledávání na sreality.cz:
-  - https://www.sreality.cz/hledani/byty
-  - https://www.sreality.cz/hledani/domy
-  - https://www.sreality.cz/hledani/byty,domy
-  - a další
+The extension extracts:
+- **Price**: From the main price display
+- **Area**: From "Užitná plocha" in specs (for houses) or from the title (for apartments)
 
-## Poznámky
+Then calculates and displays: `price ÷ area = Kč/m²`
 
-- Rozšíření funguje na základě analýzy struktury stránky, takže změny ve struktuře webu Sreality.cz mohou ovlivnit jeho funkčnost
-- U některých typů nemovitostí (např. pozemky) může být relevantní jiná metrika než cena za metr čtvereční užitné plochy 
